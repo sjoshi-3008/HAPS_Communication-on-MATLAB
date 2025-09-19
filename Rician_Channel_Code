@@ -1,0 +1,56 @@
+tic
+clearvars 
+pskMod = comm.PSKModulator(4, 'BitInput', true);  
+pskDemod = comm.PSKDemodulator(4, 'BitOutput', true);
+msg= 'TOP_SECRET_HAPS_MISSION_';
+disp(['Original Message: ', msg]);
+msg_bits = de2bi(double(msg), 8, 'left-msb')';
+msg_bits = msg_bits(:)';
+symbols = [0 1];  
+counts = histcounts(msg_bits, 0:2);  
+prob = counts / sum(counts);          
+dict = huffmandict(symbols, prob);
+encoded_msg=huffmanenco(msg_bits,dict);
+nTx=1; nRx=16;
+fs=1e6;
+PathDelays=[0,1e-7,2e-7,3e-7,4e-7,5e-7];
+PathGains=[0,-9.5,-14,-17,-19,-21];
+wirelessChan = comm.MIMOChannel( ...
+    'SampleRate', 1e7, ...
+    'PathDelays', PathDelays, ...
+    'AveragePathGains', PathGains, ...
+    'FadingDistribution', 'Rician', ...
+    'KFactor', 12, ...
+    'NumTransmitAntennas', nTx, ...
+    'NumReceiveAntennas', nRx, ...
+    'NormalizePathGains', true, ...
+    'SpatialCorrelationSpecification', 'None','PathGainsOutputPort', true);
+frame=reshape(encoded_msg,24,8);
+trellis = poly2trellis(3, [7 5]);
+for l=0:1:15
+for k=1:1:1000
+for j=1:1:24
+coded_bits = convenc(frame(j,:), trellis);
+tx_symbols = pskMod(coded_bits');
+[p,q]=size(tx_symbols);
+rxbit=[];
+for i=1:1:p
+[signal,gains]=wirelessChan(tx_symbols(i));
+rx_signal=awgn(signal,l);
+h=squeeze(sum(gains(:,:,:,:)));
+w=h./sum((abs(h).^2));
+dec=rx_signal*w;
+temp=pskDemod(dec);
+rxbit=[rxbit temp'];
+end
+x1=vitdec(de2bi(rxbit),trellis,5,"trunc","hard");
+x2=frame(j,:);
+err(j)=sum(xor(x1',x2));
+end
+Err(k)=sum(err)/(24*8);
+end
+biterror(l+1)=sum(Err)/1000;
+snr(l+1)=l;
+end
+plot(snr,biterror);
+toc
